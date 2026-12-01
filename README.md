@@ -66,8 +66,8 @@ assert_eq!(page.hertz().unwrap().get(), 1_000_000_000);
 
 Three Kani harnesses cover the crate. `read_answers_by_the_magic_and_the_band` proves, over every
 16-byte frame, that `read` answers `Unknown` when the first seven bytes differ from those of
-`MAGIC`, `OtherVersion` when only the eighth differs, and otherwise the little-endian `u64` of the
-next eight bytes when it is plausible, or `OutsideBand` when it is not.
+`MAGIC`, and `OtherVersion` when only the eighth differs. Otherwise it answers the little-endian
+`u64` of the next eight bytes when that rate is plausible, and `OutsideBand` when it is not.
 `a_built_page_reads_back_its_rate` proves that a page built for any plausible rate reads back that
 rate through the pointer reader. `the_writer_refuses_exactly_the_rates_outside_the_band` proves that
 `build_page` refuses exactly the rates outside the band. Each has a falsification patch in
