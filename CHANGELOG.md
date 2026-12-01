@@ -12,6 +12,8 @@ sentence beside it.
 - The documentation links the `interfaces_note` crate and no longer cites a check the crate does
   not contain.
 - The package lists what it ships, and names its documentation page.
+- `VERSION` is the pair 1.0 (`1 << 16`): the breaking part in the high half, the additions part
+  held at zero. Before, it read as 0.1. Its documentation lists the numbers it covers.
 
 ## 0.1.0-pre.2
 
