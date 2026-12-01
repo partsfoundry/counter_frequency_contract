@@ -6,7 +6,7 @@
 //!
 //! # Identity
 //!
-//! The page's identity is frozen: [`MAGIC`] is the bytes `TIMEBAS1`, [`VERSION`] is 1 and
+//! The page's identity is frozen: [`MAGIC`] is the bytes `TIMEBAS1`, [`VERSION`] is 1.0 and
 //! [`INTERFACE_ID`] is 9. So is its layout: [`PAGE_CONTENT_BYTES`] is 16, the magic at offset 0
 //! and the rate as a little-endian `u64` at offset 8, at [`PAGE_VIRTUAL_ADDRESS`]
 //! `0x0000_7000_0000_0000` on `x86_64` and `0x0000_0038_0000_0000` on `riscv64`. The id stays 9 for
@@ -31,9 +31,17 @@ struct ReadmeExample;
 /// ASCII bytes with no padding, the last of them the version's digit.
 pub const MAGIC: [u8; 8] = *b"TIMEBAS1";
 
-/// The page layout's version, the digit [`MAGIC`] carries. A reader's check is the magic itself;
-/// a break bumps this and re-mints the magic in one change, and the changelog records it.
-pub const VERSION: u32 = 1;
+/// This interface's version, 1.0: the breaking part in bits 31 to 16, the additions part in bits 15
+/// to 0, held at zero, so any change a peer can see raises the breaking part. It covers every
+/// number a second party compiles in: the 16-byte page and [`MAGIC`], the plausible band
+/// ([`MINIMUM_PLAUSIBLE_HERTZ`], [`MAXIMUM_PLAUSIBLE_HERTZ`]) and both [`PAGE_VIRTUAL_ADDRESS`]
+/// values. `VERSION` rides on no page, only in the pair a program declares. The magic's last digit
+/// is the breaking part, and a reader's check is the magic itself: a break raises both in one
+/// change, and the changelog records it.
+pub const VERSION: u32 = 1 << 16;
+
+// The magic's digit is the breaking part.
+const _: () = assert!((MAGIC[7] - b'0') as u32 == VERSION >> 16);
 
 /// This interface's identity in a program's `INTERFACES` note, the section the
 /// [`interfaces_note`](https://github.com/partsfoundry/interfaces_note) crate defines: 9, naming the counter-frequency
@@ -434,7 +442,7 @@ mod tests {
     #[test]
     fn the_identity_keeps_its_frozen_values() {
         assert_eq!(MAGIC, *b"TIMEBAS1");
-        assert_eq!(VERSION, 1);
+        assert_eq!(VERSION, 1 << 16);
         assert_eq!(INTERFACE_ID, 9);
         assert_eq!(PAGE_CONTENT_BYTES, 16);
         let page = build_page(0x0102_0304_0506_0708);
