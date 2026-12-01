@@ -4,18 +4,18 @@ The defect: the writer stores the rate big-endian while the reader decodes littl
 byte-order slip a writer makes when it copies a network-order habit. Every rate that is not a
 byte-palindrome reads back as another number.
 
-Expected to fail: the harness's `assert_eq!(page.hertz(), Some(hertz))`, on any `hertz` whose
-bytes differ from their reversal.
+Expected to fail: the harness's `assert_eq!(page.hertz().map(NonZeroU64::get), Ok(hertz))`, on
+any plausible `hertz` whose bytes differ from their reversal.
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -128,7 +128,7 @@ pub const fn build_page(hertz: u64) -> [u8; PAGE_CONTENT_BYTES] {
+@@ -173,7 +173,7 @@ pub const fn build_page(hertz: u64) -> Result<[u8; PAGE_CONTENT_BYTES], BuildPag
      let mut page = [0u8; PAGE_CONTENT_BYTES];
      let (magic, rate) = page.split_at_mut(HERTZ_OFFSET_BYTES);
      magic.copy_from_slice(&MAGIC);
 -    rate.copy_from_slice(&hertz.to_le_bytes());
 +    rate.copy_from_slice(&hertz.to_be_bytes());
-     page
+     Ok(page)
  }
  

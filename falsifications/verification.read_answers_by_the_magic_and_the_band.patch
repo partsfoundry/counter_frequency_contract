@@ -1,0 +1,21 @@
+Falsifies `counter_frequency_contract::verification::read_answers_by_the_magic_and_the_band`.
+
+The defect: the reader tells another version from a foreign frame by six of the magic's first
+seven bytes. A frame that shares only those six is then reported as a page of another layout,
+when it is a frame of another kind.
+
+Expected to fail: the harness's `assert_eq!(answer, Err(ReadError::Unknown))`, on a frame whose
+seventh byte differs from the magic's.
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -407,7 +407,7 @@ impl CounterFrequencyPage {
+         let expected = u64::from_le_bytes(MAGIC);
+         if magic != expected {
+             // The first seven bytes name this page; only the version digit differs.
+-            if magic << 8 == expected << 8 {
++            if magic << 16 == expected << 16 {
+                 return Err(ReadError::OtherVersion { digit: head[7] });
+             }
+             return Err(ReadError::Unknown);

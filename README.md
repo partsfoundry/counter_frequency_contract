@@ -16,48 +16,62 @@ of zeroes, which reads as `None`; a page never carries a fabricated default.
 
 ## The contract
 
-- The page is `PAGE_CONTENT_BYTES` (16) bytes: `MAGIC` (the ASCII text `TIMEBAS1`) and then the rate in
-  hertz as one little-endian `u64`. A frame without the magic reads as unknown. `VERSION` is 1.0
-  (`1 << 16`): the high half holds the breaking part, which is the digit the magic carries, and
-  the additions part stays at zero. It covers the layout, the band and both addresses, and any
-  change a peer can see raises the breaking part and the magic's digit in one change.
-- `build_page(hertz)` makes the bytes. `CounterFrequencyPage::new(va)` is `unsafe` and names a mapped page;
-  `hertz()` returns `Some(rate)` or `None`. `hertz()` returns the number exactly as the page carries
-  it, so a page built for 0 reads as `Some(0)`: the reader applies the band below before it uses
-  the rate.
-- The fixed address is `PAGE_VIRTUAL_ADDRESS`: `0x0000_7000_0000_0000` on `x86_64`, and `0x0000_0038_0000_0000`
-  on `riscv64`, where the low half of the address space ends at `0x40_0000_0000`. Each sits at
-  seven-eighths of its low half, far above every other address a program receives.
+- The page is `PAGE_CONTENT_BYTES` (16) bytes: `MAGIC` (the ASCII text `TIMEBAS1`) and then the
+  rate in hertz as one little-endian `u64`. `VERSION` is 1.0 (`1 << 16`): the high half holds the
+  breaking part, which is the digit the magic carries, and the additions part stays at zero. It
+  covers the layout, the band and both addresses, and any change a peer can see raises the breaking
+  part and the magic's digit in one change.
+- `build_page(hertz)` makes the bytes, and refuses a rate outside the band with
+  `BuildPageError::OutsideBand`. A writer with no believable rate writes `UNKNOWN_RATE_PAGE`, which
+  is sixteen zero bytes.
+- `CounterFrequencyPage::read(&bytes)` decodes the bytes with no `unsafe` and returns the rate as a
+  `NonZeroU64` inside the band. It refuses with `ReadError`: `Unknown` for a frame without the
+  magic (the page of an unknown rate among them), `OtherVersion` for the magic of another layout,
+  and `OutsideBand` for a rate the band refuses. `CounterFrequencyPage::new(pointer)` is `unsafe`
+  and names a mapped page, and its `hertz()` reads it the same way. Its `Debug` prints the rate,
+  and two pages are equal when they hold the same bytes.
+- Each architecture that maps the page has its own named address, and every target defines both:
+  `PAGE_VIRTUAL_ADDRESS_X86_64` is `0x0000_7000_0000_0000`, and `PAGE_VIRTUAL_ADDRESS_RISCV64` is
+  `0x0000_0038_0000_0000`, where the low half of the address space ends at `0x40_0000_0000`. Each
+  sits at seven-eighths of its low half, far above every other address a program receives.
+  `PAGE_VIRTUAL_ADDRESS` names the build target's address, on `x86_64` and `riscv64` alone;
+  aarch64 maps no page.
 - A rate is believable only between `MINIMUM_PLAUSIBLE_HERTZ` (100 kilohertz, above the 32.768
   kilohertz watch crystal and far below the slowest real counter) and `MAXIMUM_PLAUSIBLE_HERTZ` (100
-  gigahertz). The band exists to catch nonsense, not to police hardware, and `is_plausible(hertz)` is
-  its one definition, so each architecture's boot path calls the same check.
+  gigahertz). The band exists to catch nonsense, not to police hardware, and `is_plausible(hertz)`
+  is its one definition, so each architecture's boot path, the writer and the reader call the same
+  check.
 - `TickScale::for_hertz(hertz)` gives a multiplier and a shift that turn ticks into nanoseconds
   with one multiplication and no division, at most two nanoseconds below the exact quotient.
-- The identity does not change: the magic `TIMEBAS1`, `VERSION` 1.0, `INTERFACE_ID` 9, the 16-byte layout
-  above and both fixed addresses. A layout break ships as a new magic and version together.
+- The identity does not change: the magic `TIMEBAS1`, `VERSION` 1.0, `INTERFACE_ID` 9, the 16-byte
+  layout above and both fixed addresses. A layout break ships as a new magic and version together.
 
 ## EXAMPLES
 
 ```rust
-use counter_frequency_contract::{CounterFrequencyPage, build_page, is_plausible};
+use counter_frequency_contract::{CounterFrequencyPage, ReadError, UNKNOWN_RATE_PAGE, build_page};
 
-assert!(is_plausible(62_500_000));
-assert!(!is_plausible(1)); // firmware wrote nonsense, below the slowest believable counter
+let bytes = build_page(1_000_000_000).unwrap();
+assert_eq!(CounterFrequencyPage::read(&bytes).unwrap().get(), 1_000_000_000);
 
-let bytes = build_page(1_000_000_000);
+assert!(build_page(1).is_err()); // firmware wrote nonsense, below the slowest believable counter
+assert_eq!(CounterFrequencyPage::read(&UNKNOWN_RATE_PAGE), Err(ReadError::Unknown));
+
 // SAFETY: `bytes` is a live buffer of `PAGE_CONTENT_BYTES` for the whole of this block.
-let page = unsafe { CounterFrequencyPage::new(bytes.as_ptr() as u64) };
-assert_eq!(page.hertz(), Some(1_000_000_000));
+let page = unsafe { CounterFrequencyPage::new(&bytes) };
+assert_eq!(page.hertz().unwrap().get(), 1_000_000_000);
 ```
 
 ## What is proven
 
-Two Kani harnesses cover the crate. `hertz_answers_none_exactly_when_the_magic_differs` proves, over
-every 16-byte frame, that `hertz` answers `None` exactly when the first eight bytes differ from
-`MAGIC`, and otherwise the little-endian `u64` of the next eight. `a_built_page_reads_back_its_rate`
-proves that `build_page(x).hertz()` is `Some(x)` for every `u64`. Each has a falsification patch in
-`falsifications/` that turns it red. No proof covers the caller's promise that the address names a
+Three Kani harnesses cover the crate. `read_answers_by_the_magic_and_the_band` proves, over every
+16-byte frame, that `read` answers `Unknown` when the first seven bytes differ from those of
+`MAGIC`, and `OtherVersion` when only the eighth differs. Otherwise it answers the little-endian
+`u64` of the next eight bytes when that rate is plausible, and `OutsideBand` when it is not.
+`a_built_page_reads_back_its_rate` proves that a page built for any plausible rate reads back that
+rate through the pointer reader. `the_writer_refuses_exactly_the_rates_outside_the_band` proves that
+`build_page` refuses exactly the rates outside the band. Each has a falsification patch in
+`falsifications/` that turns it red. No proof covers the caller's promise that a pointer names a
 mapped page, because Kani cannot see a mapping. Whether the page address lies above every address a
 consumer places programs at is the consumer's check, because this crate knows nothing of any
 address-space layout.
@@ -77,8 +91,8 @@ one the kernel measured, lives with the kernel that maps the page.
 ### Running the proofs
 
 Install Kani 0.68.0, the version CI uses, with `cargo install --locked kani-verifier --version
-0.68.0`, then `cargo kani setup`, which downloads a model checker. Plain `cargo kani` runs both
-harnesses in about 12 seconds. To run one:
+0.68.0`, then `cargo kani setup`, which downloads a model checker. Plain `cargo kani` runs the
+three harnesses in about 12 seconds. To run one:
 
 ```sh
 cargo kani --harness verification::a_built_page_reads_back_its_rate --exact
@@ -88,7 +102,7 @@ A passing run prints lines that look alarming and are expected. Among them are `
 unstable feature`, a `trailing semicolon in macro` warning on the `const` assertion, and a list of
 unsupported constructs. Some checks read `UNREACHABLE`, in a summary such as `0 of 99 failed (5
 unreachable)`.
-Trust the last line: `Complete - 2 successfully verified harnesses, 0 failures, 2 total.`
+Trust the last line: `Complete - 3 successfully verified harnesses, 0 failures, 3 total.`
 
 ### Running one falsification patch
 

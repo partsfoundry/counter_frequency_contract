@@ -1,0 +1,20 @@
+Falsifies `counter_frequency_contract::verification::the_writer_refuses_exactly_the_rates_outside_the_band`.
+
+The defect: the writer checks only that the rate is not zero, the `> 0` test the band replaced. A
+rate of 1 hertz, or of `u64::MAX`, then becomes a page that every reader refuses.
+
+Expected to fail: the harness's `assert!(is_plausible(hertz))`, on any nonzero rate outside the
+band.
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -167,7 +167,7 @@ pub const PAGE_VIRTUAL_ADDRESS: u64 = PAGE_VIRTUAL_ADDRESS_RISCV64;
+ /// assert!(matches!(build_page(1), Err(BuildPageError::OutsideBand { hertz: 1, .. })));
+ /// ```
+ pub const fn build_page(hertz: u64) -> Result<[u8; PAGE_CONTENT_BYTES], BuildPageError> {
+-    if !is_plausible(hertz) {
++    if hertz == 0 {
+         return Err(BuildPageError::OutsideBand { hertz });
+     }
+     let mut page = [0u8; PAGE_CONTENT_BYTES];
