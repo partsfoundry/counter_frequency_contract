@@ -27,15 +27,16 @@
 #[doc = include_str!("../README.md")]
 struct ReadmeExample;
 
-/// The page's first eight bytes: an assembled page from an unrecognized or zeroed frame. ASCII,
-/// unpadded, the same shape the sibling shared pages' magics use.
+/// The page's first eight bytes: an assembled page from an unrecognized or zeroed frame. Eight
+/// ASCII bytes with no padding, the last of them the version's digit.
 pub const MAGIC: [u8; 8] = *b"TIMEBAS1";
 
 /// The page layout's version, the digit [`MAGIC`] carries. A reader's check is the magic itself;
-/// a break bumps this and re-mints the magic in one change, with a dated ledger entry.
+/// a break bumps this and re-mints the magic in one change, and the changelog records it.
 pub const VERSION: u32 = 1;
 
-/// This interface's identity in a program's `INTERFACES` note: 9, naming the counter-frequency
+/// This interface's identity in a program's `INTERFACES` note, the section the
+/// [`interfaces_note`](https://github.com/partsfoundry/interfaces_note) crate defines: 9, naming the counter-frequency
 /// page. The number is this interface's for good: no other interface takes it, and a format change
 /// is a new version, never a new number. The project that links these crates keeps the table of numbers and holds it to that rule. A program declares
 /// the pair of this id and [`VERSION`].
@@ -69,10 +70,11 @@ pub const MAXIMUM_PLAUSIBLE_HERTZ: u64 = 100_000_000_000;
 /// assert!(is_plausible(4_000_000)); // the VisionFive 2's `time` register
 /// assert!(is_plausible(62_500_000)); // QEMU's aarch64 virtual counter under TCG
 /// assert!(!is_plausible(0)); // firmware never wrote it
-/// assert!(!is_plausible(1)); // firmware wrote nonsense, and `> 0` would have believed it
+/// assert!(!is_plausible(1)); // firmware wrote nonsense, below the slowest believable counter
 /// ```
-pub fn is_plausible(hertz: u64) -> bool {
-    (MINIMUM_PLAUSIBLE_HERTZ..=MAXIMUM_PLAUSIBLE_HERTZ).contains(&hertz)
+#[must_use]
+pub const fn is_plausible(hertz: u64) -> bool {
+    hertz >= MINIMUM_PLAUSIBLE_HERTZ && hertz <= MAXIMUM_PLAUSIBLE_HERTZ
 }
 
 const MAGIC_OFFSET_BYTES: usize = 0;
@@ -121,11 +123,84 @@ const _: () = assert!(PAGE_VIRTUAL_ADDRESS <= usize::MAX as u64);
 /// let page = unsafe { CounterFrequencyPage::new(bytes.as_ptr() as u64) };
 /// assert_eq!(page.hertz(), Some(1_000_000_000));
 /// ```
-pub fn build_page(hertz: u64) -> [u8; PAGE_CONTENT_BYTES] {
+#[must_use]
+pub const fn build_page(hertz: u64) -> [u8; PAGE_CONTENT_BYTES] {
     let mut page = [0u8; PAGE_CONTENT_BYTES];
-    page[MAGIC_OFFSET_BYTES..MAGIC_OFFSET_BYTES + 8].copy_from_slice(&MAGIC);
-    page[HERTZ_OFFSET_BYTES..HERTZ_OFFSET_BYTES + 8].copy_from_slice(&hertz.to_le_bytes());
+    let (magic, rate) = page.split_at_mut(HERTZ_OFFSET_BYTES);
+    magic.copy_from_slice(&MAGIC);
+    rate.copy_from_slice(&hertz.to_le_bytes());
     page
+}
+
+/// Nanoseconds in a second, the unit [`TickScale`] converts ticks into.
+const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
+
+/// **A multiplier and a shift that turn counter ticks into nanoseconds** without a division:
+/// `nanoseconds = (ticks * multiplier) >> shift`, the product taken in 128 bits so it never
+/// overflows. A reader computes it once from the page's rate and then converts each reading with
+/// one multiplication, the shape Linux's `clocks_calc_mult_shift` gives its clock sources.
+///
+/// The shift is the largest, up to 63, that keeps the multiplier in a `u64`, so a conversion is
+/// never above the exact quotient and never more than two nanoseconds below it.
+///
+/// # Examples
+///
+/// ```
+/// use counter_frequency_contract::TickScale;
+///
+/// let scale = TickScale::for_hertz(62_500_000).unwrap(); // a 16-nanosecond tick
+/// assert_eq!(scale.nanoseconds(3), 48);
+/// assert_eq!(scale.nanoseconds(62_500_000), 1_000_000_000);
+/// assert_eq!(TickScale::for_hertz(0), None);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TickScale {
+    multiplier: u64,
+    shift: u32,
+}
+
+impl TickScale {
+    /// The scale for a counter that ticks `hertz` times a second, or `None` for a rate of zero.
+    /// Any other rate has one, so the reader applies [`is_plausible`] first if the rate came from a
+    /// page.
+    #[must_use]
+    pub const fn for_hertz(hertz: u64) -> Option<Self> {
+        if hertz == 0 {
+            return None;
+        }
+        // The quotient at the largest shift, below 2^93 since a billion is below 2^30. Each smaller
+        // shift is that quotient shifted right, exactly, because a floor of a floor by a power of
+        // two is the floor of the whole. Drop just enough bits to fit a `u64`.
+        let widest = (NANOSECONDS_PER_SECOND << 63) / hertz as u128;
+        let excess = (u128::BITS - widest.leading_zeros()).saturating_sub(u64::BITS);
+        Some(TickScale {
+            multiplier: (widest >> excess) as u64,
+            shift: 63 - excess,
+        })
+    }
+
+    /// The multiplier: nanoseconds per tick, scaled up by two to the power of [`shift`](Self::shift).
+    #[must_use]
+    pub const fn multiplier(&self) -> u64 {
+        self.multiplier
+    }
+
+    /// The shift: how many bits the product of ticks and [`multiplier`](Self::multiplier) drops.
+    #[must_use]
+    pub const fn shift(&self) -> u32 {
+        self.shift
+    }
+
+    /// `ticks` counter ticks in nanoseconds, rounded down, saturating at `u64::MAX`.
+    #[must_use]
+    pub const fn nanoseconds(&self, ticks: u64) -> u64 {
+        let nanoseconds = (ticks as u128 * self.multiplier as u128) >> self.shift;
+        if nanoseconds >> u64::BITS == 0 {
+            nanoseconds as u64
+        } else {
+            u64::MAX
+        }
+    }
 }
 
 /// **The counter frequency page**, as seen through one process's read-only mapping of it at [`PAGE_VIRTUAL_ADDRESS`].
@@ -163,9 +238,9 @@ impl CounterFrequencyPage {
     ///
     /// Upheld by [`new`](Self::new)'s contract: `base` names at least `PAGE_CONTENT_BYTES` mapped,
     /// stable bytes.
-    fn bytes(&self) -> &[u8] {
+    const fn bytes(&self) -> &[u8; PAGE_CONTENT_BYTES] {
         // SAFETY: `new`'s contract.
-        unsafe { core::slice::from_raw_parts(self.base, PAGE_CONTENT_BYTES) }
+        unsafe { &*self.base.cast::<[u8; PAGE_CONTENT_BYTES]>() }
     }
 
     /// The counter's rate in hertz, or `None` if this page is unrecognized (a zeroed frame, the
@@ -188,13 +263,16 @@ impl CounterFrequencyPage {
     /// let page = unsafe { CounterFrequencyPage::new(zeroed.as_ptr() as u64) };
     /// assert_eq!(page.hertz(), None);
     /// ```
-    pub fn hertz(&self) -> Option<u64> {
-        let bytes = self.bytes();
-        if bytes[MAGIC_OFFSET_BYTES..MAGIC_OFFSET_BYTES + 8] != MAGIC {
+    #[must_use]
+    pub const fn hertz(&self) -> Option<u64> {
+        let (head, rate) = self.bytes().split_at(HERTZ_OFFSET_BYTES);
+        let mut magic = [0u8; 8];
+        magic.copy_from_slice(head);
+        if u64::from_ne_bytes(magic) != u64::from_ne_bytes(MAGIC) {
             return None;
         }
         let mut raw = [0u8; 8];
-        raw.copy_from_slice(&bytes[HERTZ_OFFSET_BYTES..HERTZ_OFFSET_BYTES + 8]);
+        raw.copy_from_slice(rate);
         Some(u64::from_le_bytes(raw))
     }
 }
@@ -246,9 +324,8 @@ mod tests {
         });
     }
 
-    /// The band accepts every rate real machines have and refuses the two shapes the old
-    /// `> 0` assertions let through: a register firmware never wrote, and a register firmware wrote
-    /// nonsense into. The real rates are pinned by value so that a later reader narrowing the band
+    /// The band accepts every rate real machines have and refuses the two shapes of a failed
+    /// measurement: a register firmware never wrote, and a register firmware wrote nonsense into. The real rates are pinned by value so that a later reader narrowing the band
     /// for tidiness fails here rather than on somebody's board.
     #[test]
     fn the_band_accepts_real_rates_and_refuses_nonsense() {
@@ -282,6 +359,63 @@ mod tests {
                 assert_eq!(page.hertz(), Some(hertz));
             });
         }
+    }
+
+    /// The scale's conversion is never above the exact quotient and never more than two
+    /// nanoseconds below it, across the band and at both ends of the tick range.
+    #[test]
+    fn a_tick_scale_converts_within_a_nanosecond_or_two() {
+        for hertz in [
+            1,
+            3,
+            MINIMUM_PLAUSIBLE_HERTZ,
+            4_000_000,
+            10_000_000,
+            24_000_000,
+            62_500_000,
+            1_000_000_000,
+            2_400_000_001,
+            MAXIMUM_PLAUSIBLE_HERTZ,
+            u64::MAX,
+        ] {
+            let scale = TickScale::for_hertz(hertz).unwrap();
+            assert!(
+                scale.multiplier() > u64::MAX / 2 || scale.shift() == 63,
+                "{hertz} hertz: the shift is the largest that fits"
+            );
+            for ticks in [0, 1, 7, hertz, hertz.saturating_mul(3600), u64::MAX / 3] {
+                let exact = u128::from(ticks) * NANOSECONDS_PER_SECOND / u128::from(hertz);
+                let exact = u64::try_from(exact).unwrap_or(u64::MAX);
+                let got = scale.nanoseconds(ticks);
+                assert!(
+                    got <= exact,
+                    "{ticks} ticks at {hertz} hertz: {got} > {exact}"
+                );
+                assert!(
+                    exact - got <= 2 || exact == u64::MAX,
+                    "{ticks} ticks at {hertz} hertz: {got} against {exact}"
+                );
+            }
+        }
+        assert_eq!(TickScale::for_hertz(0), None);
+    }
+
+    /// The exact values for two rates, so that a scale that converts correctly by another
+    /// multiplier and shift pair is still caught, and a result past `u64::MAX` saturates.
+    #[test]
+    fn a_tick_scale_keeps_its_exact_values() {
+        let gigahertz = TickScale::for_hertz(1_000_000_000).unwrap();
+        assert_eq!((gigahertz.multiplier(), gigahertz.shift()), (1 << 63, 63));
+        assert_eq!(gigahertz.nanoseconds(u64::MAX), u64::MAX);
+        let one = TickScale::for_hertz(1).unwrap();
+        assert_eq!(one.shift(), 34);
+        assert_eq!(one.multiplier(), 1_000_000_000 << 34);
+        assert_eq!(one.nanoseconds(5), 5_000_000_000);
+        assert_eq!(one.nanoseconds(u64::MAX), u64::MAX);
+        assert_eq!(
+            one.nanoseconds(u64::MAX / 1_000_000_000),
+            u64::MAX / 1_000_000_000 * 1_000_000_000
+        );
     }
 
     /// The layout constants do not overlap and the page fits in one frame, pinned so a mutant

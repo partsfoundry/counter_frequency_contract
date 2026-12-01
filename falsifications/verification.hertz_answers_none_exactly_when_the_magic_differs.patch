@@ -10,12 +10,13 @@ differs.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -190,7 +190,7 @@
-     /// ```
-     pub fn hertz(&self) -> Option<u64> {
-         let bytes = self.bytes();
--        if bytes[MAGIC_OFFSET_BYTES..MAGIC_OFFSET_BYTES + 8] != MAGIC {
-+        if bytes[MAGIC_OFFSET_BYTES..MAGIC_OFFSET_BYTES + 7] != MAGIC[..7] {
+@@ -267,7 +267,8 @@ impl CounterFrequencyPage {
+     pub const fn hertz(&self) -> Option<u64> {
+         let (head, rate) = self.bytes().split_at(HERTZ_OFFSET_BYTES);
+         let mut magic = [0u8; 8];
+-        magic.copy_from_slice(head);
++        magic.split_at_mut(7).0.copy_from_slice(head.split_at(7).0);
++        magic[7] = MAGIC[7];
+         if u64::from_ne_bytes(magic) != u64::from_ne_bytes(MAGIC) {
              return None;
          }
-         let mut raw = [0u8; 8];
