@@ -18,8 +18,8 @@ of zeroes, which reads as `None`; a page never carries a fabricated default.
 
 - The page is `PAGE_CONTENT_BYTES` (16) bytes: `MAGIC` (the ASCII text `TIMEBAS1`) and then the rate in
   hertz as one little-endian `u64`. A frame without the magic reads as unknown. `VERSION` is 1.0
-  (`1 << 16`): the breaking part, held in the high half, is the digit the magic carries, and the
-  additions part is held at zero. It covers the layout, the band and both addresses, and any
+  (`1 << 16`): the high half holds the breaking part, which is the digit the magic carries, and
+  the additions part stays at zero. It covers the layout, the band and both addresses, and any
   change a peer can see raises the breaking part and the magic's digit in one change.
 - `build_page(hertz)` makes the bytes. `CounterFrequencyPage::new(va)` is `unsafe` and names a mapped page;
   `hertz()` returns `Some(rate)` or `None`. `hertz()` returns the number exactly as the page carries
