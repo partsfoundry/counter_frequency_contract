@@ -6,9 +6,19 @@ rust-version = "1.88"
 description = "The counter frequency page: how many counter ticks make a second, on the architectures with no register that says so, and the band of rates worth believing"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/partsfoundry/counter_frequency_contract"
+documentation = "https://docs.rs/counter_frequency_contract"
 readme = "README.md"
 keywords = ["no-std", "timer", "shared-page"]
 categories = ["no-std", "embedded", "date-and-time"]
+include = [
+    "/src/**",
+    "/falsifications/**",
+    "/Cargo.toml",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+]
 publish = false     # stays false until the release that publishes this crate
 
 # The counter frequency page: one definition of the read-only page that carries the calibrated

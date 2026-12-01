@@ -30,6 +30,8 @@ of zeroes, which reads as `None`; a page never carries a fabricated default.
   kilohertz watch crystal and far below the slowest real counter) and `MAXIMUM_PLAUSIBLE_HERTZ` (100
   gigahertz). The band exists to catch nonsense, not to police hardware, and `is_plausible(hertz)` is
   its one definition, so each architecture's boot path calls the same check.
+- `TickScale::for_hertz(hertz)` gives a multiplier and a shift that turn ticks into nanoseconds
+  with one multiplication and no division, at most two nanoseconds below the exact quotient.
 - The identity does not change: the magic `TIMEBAS1`, `VERSION` 1, `INTERFACE_ID` 9, the 16-byte layout
   above and both fixed addresses. A layout break ships as a new magic and version together.
 
@@ -39,7 +41,7 @@ of zeroes, which reads as `None`; a page never carries a fabricated default.
 use counter_frequency_contract::{CounterFrequencyPage, build_page, is_plausible};
 
 assert!(is_plausible(62_500_000));
-assert!(!is_plausible(1)); // firmware wrote nonsense, and `> 0` would have believed it
+assert!(!is_plausible(1)); // firmware wrote nonsense, below the slowest believable counter
 
 let bytes = build_page(1_000_000_000);
 // SAFETY: `bytes` is a live buffer of `PAGE_CONTENT_BYTES` for the whole of this block.
