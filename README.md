@@ -5,6 +5,9 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/partsfoundry/counter_frequency_contract#license)
 [![minimum Rust version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://github.com/partsfoundry/counter_frequency_contract/blob/main/Cargo.toml)
 
+> This crate moved to the module `moho_abi::counter_frequency` in [nifeos/moho_abi](https://github.com/nifeos/moho_abi).
+> This repository is archived, and no change lands here.
+
 The page that tells a process how many counter ticks make a second, on the architectures that have
 no register that says so (aarch64 reads `CNTFRQ_EL0` and maps no page). `no_std`, no dependencies.
 A kernel and the user-mode runtime of its processes share this one definition, so the writer and
